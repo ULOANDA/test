@@ -34,7 +34,9 @@ interface UpdateTodoRequest {
 
 export function useTodos(page: number = 1, size: number = 10000) {
   return useQuery({
-    queryKey: ["todos"],
+    // Lỗi: queryKey tĩnh ["todos"] không tự động cập nhật cache khi đổi page/size
+    // queryKey: ["todos"],
+    queryKey: ["todos", { page, size }],
     queryFn: async (): Promise<TodoListResponse> => {
       const response = await api.get("/todos", {
         params: { page, size },
@@ -77,23 +79,35 @@ export function useUpdateTodo() {
       // Cancel outgoing queries
       await queryClient.cancelQueries({ queryKey: ["todos"] });
 
-      // Snapshot previous value
-      const previousTodos = queryClient.getQueryData<TodoListResponse>(["todos"]);
+      // Cập nhật nhanh trạng thái trên màn hình và chuẩn bị phục hồi nếu gặp lỗi
+      // const previousTodos = queryClient.getQueryData<TodoListResponse>(["todos"]);
+      const previousQueries = queryClient.getQueriesData<TodoListResponse>({ queryKey: ["todos"] });
 
       // Optimistically update
-      if (previousTodos) {
-        queryClient.setQueryData<TodoListResponse>(["todos"], {
-          ...previousTodos,
-          items: previousTodos.items.map((todo) =>
-            todo.id === id ? { ...todo, ...data } : todo
-          ),
+      previousQueries.forEach(([queryKey, previousTodos]) => {
+        if (previousTodos) {
+          queryClient.setQueryData<TodoListResponse>(queryKey, {
+            ...previousTodos,
+            items: previousTodos.items.map((todo) =>
+              todo.id === id ? { ...todo, ...data } : todo
+            ),
+          });
+        }
+      });
+
+      return { previousQueries };
+    },
+    // Phục hồi lại dữ liệu ban đầu nếu cập nhật lên máy chủ thất bại
+    // onError: () => {
+    //   toast.error("Failed to update todo");
+    // },
+    onError: (_, __, context) => {
+      toast.error("Failed to update todo");
+      if (context?.previousQueries) {
+        context.previousQueries.forEach(([queryKey, previousTodos]) => {
+          queryClient.setQueryData(queryKey, previousTodos);
         });
       }
-
-      return { previousTodos };
-    },
-    onError: () => {
-      toast.error("Failed to update todo");
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["todos"] });
