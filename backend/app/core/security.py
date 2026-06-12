@@ -53,7 +53,9 @@ def verify_token(token: str) -> dict[str, Any] | None:
             token,
             settings.JWT_SECRET,
             algorithms=[settings.JWT_ALGORITHM],
-            options={"verify_exp": False},
+            # Bỏ qua kiểm tra thời gian hết hạn của token
+            # options={"verify_exp": False},
+            options={"verify_exp": True},
         )
         return payload
     except JWTError:

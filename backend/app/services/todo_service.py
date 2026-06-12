@@ -28,7 +28,14 @@ async def get_todos(
     limit: int = 20,
 ) -> tuple[list[Todo], int]:
     """Get all todos with pagination for a specific user."""
-    query = select(Todo).where(Todo.user_id == user_id).offset(skip).limit(limit)
+    # Thêm order_by theo thời gian tạo để tránh việc các dòng bị xáo trộn vị trí khi cập nhật
+    query = (
+        select(Todo)
+        .where(Todo.user_id == user_id)
+        .order_by(Todo.created_at.asc())
+        .offset(skip)
+        .limit(limit)
+    )
     result = await db.execute(query)
     todos = list(result.scalars().all())
 

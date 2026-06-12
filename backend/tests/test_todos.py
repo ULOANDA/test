@@ -120,3 +120,41 @@ async def test_get_single_todo(client: AsyncClient):
     assert response.status_code == 200
     data = response.json()
     assert data["title"] == "Single Todo"
+
+
+@pytest.mark.asyncio
+async def test_todo_idor_prevention(client: AsyncClient):
+    """Test that User B cannot access, update, or delete User A's todo (IDOR prevention)."""
+    # User A creates a todo
+    token_a = await get_auth_token(client, "usera@example.com")
+    create_response = await client.post(
+        "/api/v1/todos",
+        json={"title": "User A Todo", "description": "Private"},
+        headers={"Authorization": f"Bearer {token_a}"},
+    )
+    todo_id = create_response.json()["id"]
+
+    # User B logs in
+    token_b = await get_auth_token(client, "userb@example.com")
+
+    # User B tries to GET User A's todo
+    get_response = await client.get(
+        f"/api/v1/todos/{todo_id}",
+        headers={"Authorization": f"Bearer {token_b}"},
+    )
+    assert get_response.status_code == 403
+
+    # User B tries to UPDATE User A's todo
+    update_response = await client.put(
+        f"/api/v1/todos/{todo_id}",
+        json={"title": "Hacked Title"},
+        headers={"Authorization": f"Bearer {token_b}"},
+    )
+    assert update_response.status_code == 403
+
+    # User B tries to DELETE User A's todo
+    delete_response = await client.delete(
+        f"/api/v1/todos/{todo_id}",
+        headers={"Authorization": f"Bearer {token_b}"},
+    )
+    assert delete_response.status_code == 403

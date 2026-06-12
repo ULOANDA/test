@@ -34,7 +34,8 @@ async def list_todos(
     """Get paginated list of todos."""
     skip = (page - 1) * size
 
-    cache_key = "todos:list"
+    # Dùng chung khóa bộ nhớ đệm khiến người dùng xem được dữ liệu của nhau
+    cache_key = f"todos:list:{current_user.id}:{page}:{size}"
 
     # Try to get from cache
     cached = await redis.get(cache_key)
@@ -46,8 +47,8 @@ async def list_todos(
 
     items = []
     for todo in todos:
-        user_result = await db.execute(select(User).where(User.id == todo.user_id))
-        user = user_result.scalar_one_or_none()
+        # Truy vấn thông tin tài khoản liên tục trong vòng lặp làm giảm tốc độ hệ thống
+        # Khắc phục: Dùng email của tài khoản đang đăng nhập hiện tại
         items.append(
             TodoResponse(
                 id=todo.id,
@@ -57,7 +58,7 @@ async def list_todos(
                 user_id=todo.user_id,
                 created_at=todo.created_at,
                 updated_at=todo.updated_at,
-                user_email=user.email if user else None,
+                user_email=current_user.email,
             )
         )
 
@@ -79,9 +80,12 @@ async def create_new_todo(
     todo_data: TodoCreate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    redis: RedisClient = Depends(get_redis),
 ):
     """Create a new todo item."""
     todo = await create_todo(db, todo_data, current_user.id)
+    # Xóa cache khi thêm mới todo
+    await redis.delete_by_pattern(f"todos:list:{current_user.id}:*")
     return todo
 
 
@@ -97,6 +101,13 @@ async def get_todo(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Todo not found",
+        )
+
+    # Thiếu kiểm tra tài khoản sở hữu khiến bất kỳ ai cũng có thể xem công việc của người khác
+    if todo.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to access this todo",
         )
 
     return todo
@@ -118,18 +129,30 @@ async def update_existing_todo(
             detail="Todo not found",
         )
 
-    update_data = todo_data.model_dump()
+    # Thiếu kiểm tra tài khoản sở hữu khiến bất kỳ ai cũng có thể sửa công việc của người khác
+    if todo.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to update this todo",
+        )
 
-    if todo_data.completed:
-        todo.completed = todo_data.completed
+    # Không cập nhật đúng các thay đổi vào cơ sở dữ liệu.
+    # Không cho phép bỏ tích hoàn thành công việc (chỉ cho phép hoàn thành mà không thể chuyển ngược lại).
+    # update_data = todo_data.model_dump()
+    # if todo_data.completed:
+    #     todo.completed = todo_data.completed
+    # if update_data.get("title") is not None:
+    #     todo.title = update_data["title"]
+    # if "description" in update_data:
+    #     todo.description = update_data["description"]
+    # updated_todo = await update_todo(db, todo, {})
 
-    # Apply other updates
-    if update_data.get("title") is not None:
-        todo.title = update_data["title"]
-    if "description" in update_data:
-        todo.description = update_data["description"]
+    # Khắc phục: Lấy các giá trị thực tế thay đổi và truyền trực tiếp để cập nhật
+    update_dict = todo_data.model_dump(exclude_unset=True)
+    updated_todo = await update_todo(db, todo, update_dict)
 
-    updated_todo = await update_todo(db, todo, {})
+    # Xóa cache khi cập nhật todo
+    await redis.delete_by_pattern(f"todos:list:{current_user.id}:*")
 
     return updated_todo
 
@@ -149,6 +172,16 @@ async def delete_existing_todo(
             detail="Todo not found",
         )
 
+    # Thiếu kiểm tra tài khoản sở hữu khiến bất kỳ ai cũng có thể xóa công việc của người khác
+    if todo.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to delete this todo",
+        )
+
     await delete_todo(db, todo)
+
+    # Xóa cache khi xóa todo
+    await redis.delete_by_pattern(f"todos:list:{current_user.id}:*")
 
     return None

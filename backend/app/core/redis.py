@@ -31,6 +31,13 @@ class RedisClient:
     async def delete(self, key: str):
         await self._redis.delete(key)
 
+    # Thêm hàm xóa cache theo pattern để xóa cache của từng user
+    async def delete_by_pattern(self, pattern: str):
+        if self._redis:
+            keys = await self._redis.keys(pattern)
+            if keys:
+                await self._redis.delete(*keys)
+
     async def exists(self, key: str) -> bool:
         return await self._redis.exists(key)
 

@@ -18,9 +18,12 @@ class User(Base):
         primary_key=True,
         default=uuid.uuid4,
     )
+    # Lỗi thiếu unique constraint cho email => Race condition tạo trùng user
     email: Mapped[str] = mapped_column(
         String(255),
         nullable=False,
+        unique=True,
+        index=True,
     )
     hashed_password: Mapped[str] = mapped_column(
         String(255),
